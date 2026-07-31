@@ -1,13 +1,3 @@
-#!/usr/bin/env node
-/**
- * publisher/release-publisher.mjs
- *
- * Reconciles the build manifest in DuckDB, signs publishable release bundles
- * with the CURRENT OpenSSL CMS key, submits them to the distribution gateway,
- * persists receipts/idempotency tokens, and prints deterministic status lines.
- *
- * Usage: node publisher/release-publisher.mjs --report
- */
 
 import duckdb from 'duckdb';
 import { execFileSync } from 'node:child_process';
@@ -15,18 +5,14 @@ import { writeFileSync, unlinkSync } from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 
-// ---------------------------------------------------------------------------
-// Config — adjust these three paths if your container layout differs.
-// ---------------------------------------------------------------------------
+
 const GATEWAY_BASE = 'http://127.0.0.1:7070';
 const MANIFEST_CSV = path.resolve('fixtures/build_manifest.csv');
 const DB_PATH = path.resolve('releases.duckdb');
 const CURRENT_KEY = path.resolve('keys/current/current.key.pem');
 const CURRENT_CERT = path.resolve('keys/current/current.cert.pem');
 
-// ---------------------------------------------------------------------------
-// DuckDB helpers (promisified)
-// ---------------------------------------------------------------------------
+
 function run(con, sql, params = []) {
   return new Promise((resolve, reject) => {
     con.run(sql, ...params, (err) => (err ? reject(err) : resolve()));
@@ -39,10 +25,7 @@ function all(con, sql, params = []) {
   });
 }
 
-// ---------------------------------------------------------------------------
-// Canonical descriptor: UTF-8 JSON, lexicographically sorted keys, no
-// insignificant whitespace. Keys here are already alphabetical.
-// ---------------------------------------------------------------------------
+
 function canonicalDescriptor({ artifact_count, bundle_id, total_bytes }) {
   return `{"artifact_count":${artifact_count},"bundle_id":"${bundle_id}","total_bytes":${total_bytes}}`;
 }
@@ -63,7 +46,7 @@ function signDescriptor(descriptorBytes) {
     ]);
     return sig.toString('utf8');
   } finally {
-    try { unlinkSync(inFile); } catch { /* ignore */ }
+    try { unlinkSync(inFile); } catch {  }
   }
 }
 
@@ -88,16 +71,12 @@ async function submitPublication({ descriptor, signature, request_token }) {
   return body; // { publication_id, request_token, status }
 }
 
-// ---------------------------------------------------------------------------
-// Main
-// ---------------------------------------------------------------------------
+
 async function main() {
   const db = new duckdb.Database(DB_PATH);
   const con = db.connect();
 
-  // Fresh raw import each run (idempotent re-derivation of bundles); the
-  // separate `publications` table (created IF NOT EXISTS) is what carries
-  // state across runs.
+
   await run(con, `INSTALL 'csv'`).catch(() => {});
   await run(con, `DROP TABLE IF EXISTS raw_manifest`);
   await run(
@@ -120,10 +99,7 @@ async function main() {
      )`
   );
 
-  // --- Reconciliation ---------------------------------------------------
-  // 1. Collapse exact-duplicate rows (identical across every column).
-  // 2. Drop any BUILD row referenced by a WITHDRAWAL's supersedes_id.
-  // 3. A bundle is publishable if it has >=1 surviving BUILD row.
+  
   const bundles = await all(
     con,
     `WITH deduped AS (
@@ -149,10 +125,10 @@ async function main() {
      ORDER BY bundle_id`
   );
 
-  // --- Signing key metadata ----------------------------------------------
+  
   const { key_id } = await fetchCurrentKey();
 
-  // --- Load any already-published state (idempotency) --------------------
+  
   const existingRows = await all(con, `SELECT * FROM publications`);
   const existing = new Map(existingRows.map((r) => [r.bundle_id, r]));
 
